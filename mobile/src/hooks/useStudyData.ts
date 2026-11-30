@@ -105,7 +105,9 @@ export function useDashboard() {
     ]);
 
     const hasLocalData = lessons.length + reviews.length + spread.reduce((a, b) => a + b, 0) > 0;
-    if (!hasLocalData) return fixtures.DASHBOARD;
+    // Sample counts only with no server: on a real account they advertise
+    // sample lessons (see `useLessonQueue`), not an empty queue.
+    if (!hasLocalData && !api.isBackendConfigured) return fixtures.DASHBOARD;
 
     return {
       ...fixtures.DASHBOARD,
@@ -134,17 +136,28 @@ async function hydrate(assignments: Assignment[]): Promise<StudyItem[]> {
     .filter((item): item is StudyItem => item !== null);
 }
 
+/**
+ * The samples stand in for a queue only when no server is configured. With
+ * one, an empty queue is real -- everything done, or a sync that has not
+ * landed yet -- and a sample in its place gets *studied*: finishing it queues
+ * a write for an assignment id WaniKani has never heard of, which it refuses
+ * with a 404, while the samples stay on screen. That is how a failing sync
+ * after a plan upgrade turned into "the same lessons keep coming back" and
+ * fifteen writes stuck pending.
+ */
+function orSamples(items: StudyItem[], samples: StudyItem[]): StudyItem[] {
+  return items.length > 0 || api.isBackendConfigured ? items : samples;
+}
+
 export function useLessonQueue() {
   return useAsync<StudyItem[]>(async () => {
-    const items = await hydrate(await db.getLessonQueue());
-    return items.length > 0 ? items : fixtures.LESSON_QUEUE;
+    return orSamples(await hydrate(await db.getLessonQueue()), fixtures.LESSON_QUEUE);
   }, []);
 }
 
 export function useReviewQueue() {
   return useAsync<StudyItem[]>(async () => {
-    const items = await hydrate(await db.getReviewQueue());
-    return items.length > 0 ? items : fixtures.REVIEW_QUEUE;
+    return orSamples(await hydrate(await db.getReviewQueue()), fixtures.REVIEW_QUEUE);
   }, []);
 }
 
@@ -254,7 +267,7 @@ export function useLevelItems(level: number | null) {
     }
 
     if (subjects.length === 0) subjects = await db.getSubjectsByLevel(level);
-    if (subjects.length === 0) return fixtures.LEVEL_12_ITEMS;
+    if (subjects.length === 0) return api.isBackendConfigured ? [] : fixtures.LEVEL_12_ITEMS;
 
     const assignments = await db.getAssignmentsForSubjects(subjects.map((s) => s.id));
     return subjects.map((subject) => ({
