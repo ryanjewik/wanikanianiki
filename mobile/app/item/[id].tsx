@@ -11,6 +11,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { StageBadge } from '@/components/icons';
 import { ScreenHeader } from '@/components/ScreenHeader';
+import { SubjectGlyph } from '@/components/SubjectGlyph';
 import { speakSubject, SubjectExtras } from '@/components/SubjectExtras';
 import {
   Card,
@@ -92,7 +93,7 @@ export default function ItemDetailScreen() {
             trailing={subject.jlptLevel ? `JLPT N${subject.jlptLevel}` : undefined}
           />
           <View style={styles.subjectRow}>
-            <Text style={styles.subjectGlyph}>{subject.characters}</Text>
+            <SubjectGlyph subject={subject} style={styles.subjectGlyph} />
             <View style={styles.subjectBody}>
               <Text style={styles.subjectMeaning}>{primaryMeaning}</Text>
               {otherMeanings.length > 0 ? (
@@ -113,7 +114,7 @@ export default function ItemDetailScreen() {
                           { backgroundColor: subjectPalette[component.type].solid },
                         ]}
                       >
-                        <Text style={styles.componentChipText}>{component.characters}</Text>
+                        <SubjectGlyph subject={component} style={styles.componentChipText} />
                       </View>
                     </Pressable>
                   ))}

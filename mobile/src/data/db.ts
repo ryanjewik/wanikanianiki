@@ -183,6 +183,18 @@ async function upgrade(db: SQLite.SQLiteDatabase): Promise<void> {
       PRAGMA user_version = 3;
     `);
   }
+
+  if (version < 4) {
+    // Radicals with no Unicode character ("beggar") arrive as an SVG URL,
+    // which the mirror used to drop -- so their cards drew nothing. The URL
+    // is kept now, in extras; the rows already mirrored without it are
+    // dropped, with the sync cursor, so the next sync fetches them again.
+    await db.execAsync(`
+      DELETE FROM local_subjects WHERE character IS NULL;
+      DELETE FROM sync_meta WHERE key = '${SYNC_KEY_LAST_SYNCED}';
+      PRAGMA user_version = 4;
+    `);
+  }
 }
 
 /* -------------------------------------------------------------------------- */
@@ -214,6 +226,7 @@ type SubjectExtras = Pick<
   | 'pronunciationAudios'
   | 'visuallySimilarSubjectIds'
   | 'auxiliaryMeanings'
+  | 'characterImageUrl'
 >;
 
 /** Tolerates a malformed blob rather than taking the whole screen down. */
@@ -248,6 +261,7 @@ function toSubject(row: SubjectRow): Subject {
     pronunciationAudios: extras.pronunciationAudios ?? [],
     visuallySimilarSubjectIds: extras.visuallySimilarSubjectIds ?? [],
     auxiliaryMeanings: extras.auxiliaryMeanings ?? [],
+    characterImageUrl: extras.characterImageUrl ?? null,
   };
 }
 
@@ -330,6 +344,7 @@ export async function upsertSubjects(subjects: Subject[]): Promise<void> {
           pronunciationAudios: subject.pronunciationAudios ?? [],
           visuallySimilarSubjectIds: subject.visuallySimilarSubjectIds ?? [],
           auxiliaryMeanings: subject.auxiliaryMeanings ?? [],
+          characterImageUrl: subject.characterImageUrl ?? null,
         } satisfies SubjectExtras),
       );
     }

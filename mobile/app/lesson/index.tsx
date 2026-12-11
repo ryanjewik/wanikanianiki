@@ -19,6 +19,7 @@ import { Mascot, type Pose } from '@/components/Mascot';
 import { MascotCoach, useAnswerRun } from '@/components/MascotCoach';
 import { RiseIn } from '@/components/motion';
 import { ScreenHeader } from '@/components/ScreenHeader';
+import { SubjectGlyph } from '@/components/SubjectGlyph';
 import { speakSubject, SubjectExtras } from '@/components/SubjectExtras';
 import {
   Card,
@@ -266,7 +267,7 @@ export default function LessonScreen() {
               {/* The item's own colour behind the character, as WaniKani teaches
                   it: blue radical, pink kanji, purple vocabulary. */}
               <View style={[styles.subjectBody, { backgroundColor: palette.solid }]}>
-                <Text style={styles.subjectGlyph}>{subject.characters}</Text>
+                <SubjectGlyph subject={subject} style={styles.subjectGlyph} />
 
                 {parts.length > 0 ? (
                   <View style={styles.equation}>
@@ -274,13 +275,13 @@ export default function LessonScreen() {
                       <React.Fragment key={component.id}>
                         {position > 0 ? <Text style={styles.operator}>+</Text> : null}
                         <View style={[styles.equationChip, { backgroundColor: subjectPalette[component.type].solid }]}>
-                          <Text style={styles.equationChipText}>{component.characters}</Text>
+                          <SubjectGlyph subject={component} style={styles.equationChipText} />
                         </View>
                       </React.Fragment>
                     ))}
                     <Text style={styles.operator}>=</Text>
                     <View style={[styles.equationChip, { backgroundColor: palette.solid }]}>
-                      <Text style={styles.equationChipText}>{subject.characters}</Text>
+                      <SubjectGlyph subject={subject} style={styles.equationChipText} />
                     </View>
                   </View>
                 ) : null}
