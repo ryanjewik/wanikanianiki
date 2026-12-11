@@ -61,25 +61,9 @@ async def sync_all(session: AsyncSession, client: WaniKaniClient) -> SyncResult:
     assignments = [parse_assignment(r) for r in raw_assignments]
 
     # 3. Content for anything we now have an assignment for but no subject row.
-    #    Subjects are pulled by id rather than by `updated_after` because a
-    #    newly *unlocked* subject has not changed — it was always there, we
-    #    simply had no reason to cache it before.
-    known = await repo.get_known_subject_ids(session)
-    missing = sorted({a.subject_id for a in assignments} - known)
-
-    subjects_written = 0
-    if missing:
-        # Chunked to keep each URL well under any query-length limit; WaniKani
-        # pages at 500 (1000 for subjects) regardless.
-        for chunk in _chunks(missing, 400):
-            raw_subjects = await client.get_subjects(ids=chunk)
-            parsed = [parse_subject(r) for r in raw_subjects]
-            updated_at = {
-                r["id"]: r.get("data_updated_at") for r in raw_subjects
-            }
-            subjects_written += await repo.upsert_subjects(
-                session, parsed, updated_at=_coerce_datetimes(updated_at)
-            )
+    subjects_written = await ensure_subjects(
+        session, client, [a.subject_id for a in assignments]
+    )
 
     # 4. Now the referents exist, the assignments can land.
     assignments_written = await repo.upsert_assignments(session, user.id, assignments)
@@ -103,6 +87,40 @@ async def sync_all(session: AsyncSession, client: WaniKaniClient) -> SyncResult:
         subjects_updated=subjects_written,
         last_synced_at=finished_at,
     )
+
+
+async def ensure_subjects(
+    session: AsyncSession, client: WaniKaniClient, subject_ids: list[int]
+) -> int:
+    """Pull any of these subjects the database lacks, before assignments name them.
+
+    `study_progress.subject_id` is a foreign key, so writing an assignment for
+    a subject with no row fails the whole batch. Every path that writes
+    assignments goes through here first -- the phone's full refresh and the
+    two write routes as well as this module's pass. The full refresh skipping
+    it is what broke after an upgrade from the free plan: levels above 3 turn
+    visible without their assignments' `data_updated_at` moving, so the
+    incremental pass never sees them, and the one pass that does failed on the
+    first subject it had never cached, every time.
+
+    Pulled by id rather than by `updated_after` because a newly *unlocked*
+    subject has not changed -- it was always there, we simply had no reason
+    to cache it before.
+    """
+    known = await repo.get_known_subject_ids(session)
+    missing = sorted(set(subject_ids) - known)
+
+    written = 0
+    # Chunked to keep each URL well under any query-length limit; WaniKani
+    # pages at 500 (1000 for subjects) regardless.
+    for chunk in _chunks(missing, 400):
+        raw_subjects = await client.get_subjects(ids=chunk)
+        parsed = [parse_subject(r) for r in raw_subjects]
+        updated_at = {r["id"]: r.get("data_updated_at") for r in raw_subjects}
+        written += await repo.upsert_subjects(
+            session, parsed, updated_at=_coerce_datetimes(updated_at)
+        )
+    return written
 
 
 async def backfill_subjects_for_level_range(

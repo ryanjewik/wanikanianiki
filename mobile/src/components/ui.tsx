@@ -29,6 +29,7 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { AnimatedSessionProgress, PressBounce } from '@/components/motion';
+import { SubjectGlyph } from '@/components/SubjectGlyph';
 import { cue as fireCue, feedback, type Cue } from '@/feedback';
 import {
   colors,
@@ -397,12 +398,15 @@ export type TileState = 'passed' | 'in_progress' | 'locked';
  */
 export function CharTile({
   characters,
+  imageUrl = null,
   type,
   state = 'passed',
   size = 'default',
   onPress,
 }: {
   characters: string;
+  /** WaniKani's drawing, for a radical with no character. */
+  imageUrl?: string | null;
   type: SubjectType;
   state?: TileState;
   size?: 'default' | 'small';
@@ -416,9 +420,10 @@ export function CharTile({
 
   const content = (
     <View style={[styles.charTile, { backgroundColor: background }]}>
-      <Text style={[size === 'small' ? jp.tileSmall : jp.tile, { color: foreground }]}>
-        {characters}
-      </Text>
+      <SubjectGlyph
+        subject={{ characters, characterImageUrl: imageUrl }}
+        style={[size === 'small' ? jp.tileSmall : jp.tile, { color: foreground }]}
+      />
     </View>
   );
 

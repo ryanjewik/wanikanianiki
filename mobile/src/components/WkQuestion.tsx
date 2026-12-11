@@ -21,6 +21,7 @@ import { toKana } from 'wanakana';
 import { CheckMark, CorrectMark, IncorrectMark } from '@/components/icons';
 import { finishKana, LanguageInput } from '@/components/LanguageInput';
 import { Pop, useShake } from '@/components/motion';
+import { SubjectGlyph } from '@/components/SubjectGlyph';
 import { Card, ChunkyButton } from '@/components/ui';
 import { type AnswerSource, logAnswer, useAnswerTimer } from '@/data/answerLog';
 import { gradeMeaning, gradeReading } from '@/data/grading';
@@ -326,7 +327,7 @@ export function WkQuestion({
           reads before the character does. */}
       <Card style={[styles.promptCard, { backgroundColor: palette.solid }]}>
         <Text style={styles.promptLabel}>{promptLabel(subject, half)}</Text>
-        <Text style={styles.promptGlyph}>{subject.characters}</Text>
+        <SubjectGlyph subject={subject} style={styles.promptGlyph} />
         {meta ? <View style={styles.promptMeta}>{meta}</View> : null}
       </Card>
 

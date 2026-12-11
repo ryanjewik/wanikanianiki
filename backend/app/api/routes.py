@@ -259,6 +259,9 @@ async def get_assignments(
     assignments = [parse_assignment(r) for r in raw]
 
     if fresh and session is not None and (user := await repo.get_default_user(session)):
+        await sync_service.ensure_subjects(
+            session, client, [a.subject_id for a in assignments]
+        )
         await repo.upsert_assignments(session, user.id, assignments)
     return assignments
 
@@ -329,7 +332,10 @@ async def start_assignment(
 
     assignment = parse_assignment({"id": assignment_id, "data": raw})
 
+    # WaniKani has already accepted the lesson by here. A failure saving it
+    # locally would turn that success into an error the phone retries.
     if session is not None and (user := await repo.get_default_user(session)) is not None:
+        await sync_service.ensure_subjects(session, client, [assignment.subject_id])
         await repo.upsert_assignments(session, user.id, [assignment])
 
     return assignment
@@ -386,6 +392,7 @@ async def submit_review(
     assignment = parse_assignment(raw_assignment)
 
     if session is not None and (user := await repo.get_default_user(session)) is not None:
+        await sync_service.ensure_subjects(session, client, [assignment.subject_id])
         await repo.upsert_assignments(session, user.id, [assignment])
 
         # WaniKani no longer persists reviews (its response returns id 0), so

@@ -99,7 +99,8 @@ export default function LevelBrowserScreen() {
                 {items.map(({ subject, state }) => (
                   <CharTile
                     key={subject.id}
-                    characters={subject.characters ?? '?'}
+                    characters={subject.characters ?? (subject.characterImageUrl ? '' : '?')}
+                    imageUrl={subject.characterImageUrl}
                     type={subject.type}
                     state={state}
                     size={group.type === 'vocabulary' ? 'small' : 'default'}
