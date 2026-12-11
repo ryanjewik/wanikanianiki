@@ -116,6 +116,16 @@ class ExtractedRow(BaseModel):
 
 
 class ExtractedPage(BaseModel):
+    # First in the schema so it is written first: counted before any row is
+    # transcribed, it is a number the rows can be checked against rather than
+    # one fitted to them afterwards.
+    entry_count: int = Field(
+        description=(
+            "How many entries with a printed English meaning the page holds, "
+            "counted down every column before any row is written. Never fit "
+            "this to the rows you go on to return."
+        )
+    )
     rows: list[ExtractedRow]
 
 
@@ -193,8 +203,69 @@ spaced-repetition system and get rehearsed until they stick.
 **Rotation.** Photographs of books are often rotated ninety degrees. Read the \
 page whichever way up it is.
 
+# A page that is not flat
+
+A photo of a bound book is rarely square on. The page curves toward the spine \
+and lies at an angle, so its columns drift against each other: the meaning \
+printed beside a word can sit half a row or a whole row above or below it in \
+the photo. **Pair the columns by order, not by what happens to be level** — \
+the fifth word goes with the fifth reading and the fifth meaning. Row shading, \
+ruled lines and the 行 numbers help keep count down each column. Before \
+answering, check the pairs: a word whose meaning plainly belongs to its \
+neighbour means a column slipped, and every row after it is wrong too.
+
+# Count, then transcribe
+
+Count the entries first and put the number in `entry_count`, then return that \
+many rows. A long table is easy to stop short on, and the last rows of a page \
+— at the bottom, or curving into the spine — are the ones most often dropped.
+
 If the photo contains no vocabulary list at all, return an empty list of rows.\
 """
+
+# A second, narrower pass for rows the first one missed only starts with at
+# least this long left in the vision window; a pass cut short finds nothing.
+_FOLLOW_UP_MIN_SECONDS = 60.0
+
+
+def _image_block(image: bytes, media_type: str) -> dict:
+    return {
+        "type": "image",
+        "source": {
+            "type": "base64",
+            "media_type": media_type,
+            "data": base64.standard_b64encode(image).decode("utf-8"),
+        },
+    }
+
+
+def _missing_prompt(page: ExtractedPage) -> str:
+    """The follow-up ask: the entries already found, and only the rest wanted."""
+    found = "\n".join(
+        f"- {row.kanji_furigana} — {row.english}" for row in page.rows
+    )
+    return (
+        f"You counted {page.entry_count} entries on this page but transcribed "
+        f"{len(page.rows)}. These are done:\n\n{found}\n\n"
+        "Go back over the page — the bottom rows and the edge curving into the "
+        "spine especially — and return only the entries missing from that list. "
+        "Set `entry_count` to how many you return. If none are missing, return "
+        "no rows."
+    )
+
+
+def _merge(page: ExtractedPage, more: ExtractedPage) -> list[ExtractedRow]:
+    """The first pass's rows, plus any genuinely new ones from the follow-up.
+
+    New rows are checked against the first pass only, not against each other:
+    the first pass may rightly hold a word twice (つまり in a word list and a
+    sentence list), and that is `mark_duplicates`' call, not this one's.
+    """
+    seen = {(row.kanji_furigana, row.furigana_only) for row in page.rows}
+    added = [
+        row for row in more.rows if (row.kanji_furigana, row.furigana_only) not in seen
+    ]
+    return page.rows + added
 
 
 def _client(settings: Settings) -> anthropic.AsyncAnthropic:
@@ -231,13 +302,60 @@ async def extract_page(
 ) -> list[DetectedItem]:
     """Read one page photo into review rows.
 
+    One pass reads the page and counts its entries. When it returns fewer rows
+    than it counted, a second pass is asked for only the ones missing, if the
+    vision window has room for it; a failed second pass keeps the first.
+
     `client` is injectable so tests never reach the network.
     """
     settings = settings or get_settings()
     client = client or _client(settings)
+    started = time.monotonic()
+    images = [_image_block(image, media_type)]
 
-    encoded = base64.standard_b64encode(image).decode("utf-8")
+    page = await _read(
+        client, settings, images, "Extract every vocabulary entry on this page."
+    )
+    rows = page.rows
 
+    if len(page.rows) < page.entry_count:
+        remaining = settings.vision_timeout_seconds - (time.monotonic() - started)
+        if remaining >= _FOLLOW_UP_MIN_SECONDS:
+            try:
+                more = await _read(
+                    client, settings, images, _missing_prompt(page), timeout=remaining
+                )
+            except ExtractionFailed as exc:
+                logger.warning("Follow-up pass failed, keeping the first: %s", exc)
+            else:
+                rows = _merge(page, more)
+        logger.info(
+            "Counted %d entries, read %d, %d after a follow-up pass",
+            page.entry_count, len(page.rows), len(rows),
+        )
+
+    # Enforced here as well as asked for in the prompt. An entry with no
+    # meaning is a card with a blank back, and the model returning one anyway
+    # is likelier than the reviewer noticing every time.
+    usable = [row for row in rows if row.english.strip()]
+    if dropped := len(rows) - len(usable):
+        logger.info(
+            "Skipped %d of %d entries with no printed meaning", dropped, len(rows)
+        )
+
+    return [_to_detected(row, jlpt_level, index) for index, row in enumerate(usable)]
+
+
+async def _read(
+    client: anthropic.AsyncAnthropic,
+    settings: Settings,
+    images: list[dict],
+    ask: str,
+    *,
+    timeout: float | None = None,
+) -> ExtractedPage:
+    """One extraction call, with every vendor failure made readable."""
+    options = {"timeout": timeout} if timeout is not None else {}
     try:
         response = await client.messages.parse(
             model=settings.vision_model,
@@ -246,23 +364,11 @@ async def extract_page(
             messages=[
                 {
                     "role": "user",
-                    "content": [
-                        {
-                            "type": "image",
-                            "source": {
-                                "type": "base64",
-                                "media_type": media_type,
-                                "data": encoded,
-                            },
-                        },
-                        {
-                            "type": "text",
-                            "text": "Extract every vocabulary entry on this page.",
-                        },
-                    ],
+                    "content": [*images, {"type": "text", "text": ask}],
                 }
             ],
             output_format=ExtractedPage,
+            **options,
         )
     except anthropic.AuthenticationError as exc:
         raise ExtractionFailed("The configured Anthropic API key was rejected.") from exc
@@ -304,16 +410,7 @@ async def extract_page(
     if page is None:  # pragma: no cover - parse() populates this or raises
         raise ExtractionFailed("The extraction service returned no rows.")
 
-    # Enforced here as well as asked for in the prompt. An entry with no
-    # meaning is a card with a blank back, and the model returning one anyway
-    # is likelier than the reviewer noticing every time.
-    usable = [row for row in page.rows if row.english.strip()]
-    if dropped := len(page.rows) - len(usable):
-        logger.info(
-            "Skipped %d of %d entries with no printed meaning", dropped, len(page.rows)
-        )
-
-    return [_to_detected(row, jlpt_level, index) for index, row in enumerate(usable)]
+    return page
 
 
 def _to_detected(

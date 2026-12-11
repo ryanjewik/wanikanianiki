@@ -40,7 +40,9 @@ class FakeMessages:
 
     async def parse(self, **kwargs):
         return SimpleNamespace(
-            stop_reason="end_turn", parsed_output=ExtractedPage(rows=self._rows)
+            stop_reason="end_turn", parsed_output=ExtractedPage(
+                entry_count=len(self._rows), rows=self._rows
+            )
         )
 
 

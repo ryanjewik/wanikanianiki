@@ -36,8 +36,10 @@ def settings(**overrides) -> Settings:
 
 
 class FakeMessages:
-    def __init__(self, result=None, error=None):
-        self._result = result
+    """Answers each call with the next result in turn, repeating the last."""
+
+    def __init__(self, result=None, error=None, results=None):
+        self._results = list(results) if results is not None else [result]
         self._error = error
         self.calls: list[dict] = []
 
@@ -45,15 +47,35 @@ class FakeMessages:
         self.calls.append(kwargs)
         if self._error is not None:
             raise self._error
-        return self._result
+        result = self._results[min(len(self.calls), len(self._results)) - 1]
+        if isinstance(result, Exception):
+            raise result
+        return result
 
 
 def fake_client(rows=None, *, stop_reason="end_turn", error=None):
     result = SimpleNamespace(
         stop_reason=stop_reason,
-        parsed_output=ExtractedPage(rows=rows or []) if rows is not None else None,
+        parsed_output=page(rows) if rows is not None else None,
     )
     return SimpleNamespace(messages=FakeMessages(result=result, error=error))
+
+
+def page(rows, counted=None):
+    rows = rows or []
+    return ExtractedPage(
+        entry_count=len(rows) if counted is None else counted, rows=rows
+    )
+
+
+def answer(rows, counted=None):
+    return SimpleNamespace(stop_reason="end_turn", parsed_output=page(rows, counted))
+
+
+def row(word, english="meaning", reading=""):
+    return ExtractedRow(
+        kanji_furigana=word, furigana_only=reading, english=english, ambiguous=False
+    )
 
 
 def _response(status_code: int) -> httpx.Response:
@@ -434,3 +456,54 @@ async def test_an_empty_page_is_not_an_error():
     """A photo with no vocabulary table returns nothing, and that is fine."""
     client = fake_client([])
     assert await extract_page(PNG, "image/png", settings=settings(), client=client) == []
+
+
+# -- reading the whole page ------------------------------------------------
+
+
+async def test_a_short_read_asks_again_for_only_the_missing_entries():
+    """A long table is easy to stop short on; the count is what catches it."""
+    first = answer([row("食べる"), row("飲む")], counted=3)
+    second = answer([row("飲む"), row("見る")])
+    client = SimpleNamespace(messages=FakeMessages(results=[first, second]))
+
+    items = await extract_page(PNG, "image/png", settings=settings(), client=client)
+
+    assert [i.kanji_furigana for i in items] == ["食べる", "飲む", "見る"]
+    assert len(client.messages.calls) == 2
+    follow_up = client.messages.calls[1]["messages"][0]["content"][-1]["text"]
+    # The words already found are named, so they are not read twice.
+    assert "食べる" in follow_up and "飲む" in follow_up
+    assert "timeout" in client.messages.calls[1]
+
+
+async def test_a_full_read_is_not_asked_again():
+    client = SimpleNamespace(
+        messages=FakeMessages(results=[answer([row("食べる")], counted=1)])
+    )
+    await extract_page(PNG, "image/png", settings=settings(), client=client)
+    assert len(client.messages.calls) == 1
+
+
+async def test_a_failed_follow_up_keeps_the_first_read():
+    """The second pass is a bonus; losing the first to it would be a regression."""
+    overloaded = anthropic.APIStatusError(
+        "overloaded", response=_response(529), body=None
+    )
+    client = SimpleNamespace(
+        messages=FakeMessages(results=[answer([row("食べる")], counted=5), overloaded])
+    )
+
+    items = await extract_page(PNG, "image/png", settings=settings(), client=client)
+
+    assert [i.kanji_furigana for i in items] == ["食べる"]
+
+
+async def test_no_follow_up_without_time_left_for_it():
+    client = SimpleNamespace(
+        messages=FakeMessages(results=[answer([row("食べる")], counted=5)])
+    )
+    await extract_page(
+        PNG, "image/png", settings=settings(vision_timeout_seconds=30.0), client=client
+    )
+    assert len(client.messages.calls) == 1
